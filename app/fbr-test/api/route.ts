@@ -138,14 +138,20 @@ export async function POST(request: NextRequest) {
   const endpoint = FBR_SANDBOX_ENDPOINTS[mode];
   const startedAt = Date.now();
 
-  console.log(`[fbr-test][${requestId}] Sending invoice to FBR`, {
-    mode,
-    endpoint,
-    tokenSource: process.env.FBR_SANDBOX_TOKEN
-      ? "FBR_SANDBOX_TOKEN"
-      : "built-in sandbox token",
-    invoice,
-  });
+  console.log(
+    `[fbr-test][${requestId}] Sending invoice to FBR\n${JSON.stringify(
+      {
+        mode,
+        endpoint,
+        tokenSource: process.env.FBR_SANDBOX_TOKEN
+          ? "FBR_SANDBOX_TOKEN"
+          : "built-in sandbox token",
+        invoice,
+      },
+      null,
+      2
+    )}`
+  );
 
   try {
     const upstream = await fetch(endpoint, {
@@ -169,14 +175,20 @@ export async function POST(request: NextRequest) {
       // FBR sometimes returns XML/HTML (for example WSO2 endpoint faults).
     }
 
-    console.log(`[fbr-test][${requestId}] FBR responded`, {
-      upstreamStatus: upstream.status,
-      upstreamOk: upstream.ok,
-      durationMs: Date.now() - startedAt,
-      contentType: upstream.headers.get("content-type"),
-      response: parsed,
-      ...(parsed === null ? { rawResponse: raw.slice(0, 4000) } : {}),
-    });
+    console.log(
+      `[fbr-test][${requestId}] FBR responded\n${JSON.stringify(
+        {
+          upstreamStatus: upstream.status,
+          upstreamOk: upstream.ok,
+          durationMs: Date.now() - startedAt,
+          contentType: upstream.headers.get("content-type"),
+          response: parsed,
+          ...(parsed === null ? { rawResponse: raw.slice(0, 4000) } : {}),
+        },
+        null,
+        2
+      )}`
+    );
 
     // 204/304 cannot carry a response body, so don't mirror those statuses.
     const proxyStatus =
