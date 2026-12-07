@@ -403,13 +403,24 @@ export default function FbrTestClient({
             <li>
               <span className="text-foreground">Scenario ID</span> selects the
               invoice scenario. The sample uses{" "}
-              <code className="font-mono text-xs">SN000</code>.
+              <code className="font-mono text-xs">SN002</code> for unregistered
+              buyers. Use <code className="font-mono text-xs">SN001</code> for a
+              registered buyer.
+            </li>
+            <li>
+              <span className="text-foreground">Sale type</span> must match the
+              scenario exactly. For SN001/SN002 use{" "}
+              <code className="font-mono text-xs">
+                Goods at standard rate (default)
+              </code>
+              .
             </li>
             <li>
               <span className="text-foreground">Items</span> need an HS code,
               UoM, rate as a string (for example{" "}
               <code className="font-mono text-xs">18%</code>), and numeric
-              values.
+              values. The sample uses HS code{" "}
+              <code className="font-mono text-xs">0101.2100</code>.
             </li>
           </ul>
 

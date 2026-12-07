@@ -18,11 +18,12 @@ export type FbrInvoiceItem = {
   fixedNotifiedValueOrRetailPrice: number;
   salesTaxApplicable: number;
   salesTaxWithheldAtSource: number;
-  extraTax: string;
+  extraTax: number;
   furtherTax: number;
   sroScheduleNo: string;
   fedPayable: number;
   discount: number;
+  /** Must match the scenario, for example "Goods at standard rate (default)". */
   saleType: string;
   sroItemSerialNo: string;
 };
@@ -60,27 +61,27 @@ export function createSampleInvoice(date = new Date()): FbrInvoice {
     buyerBusinessName: "Test Buyer (Pvt) Ltd",
     buyerProvince: "Punjab",
     buyerAddress: "Test Address, Lahore",
-    buyerRegistrationType: "Registered",
+    buyerRegistrationType: "Unregistered",
     invoiceRefNo: "",
-    scenarioId: "SN000",
+    scenarioId: "SN002",
     items: [
       {
-        hsCode: "0000.0000",
+        hsCode: "0101.2100",
         productDescription: "Test item",
         rate: "18%",
-        uoM: "PCS",
+        uoM: "Numbers, pieces, units",
         quantity: 1,
-        totalValues: 1000,
+        totalValues: 1180,
         valueSalesExcludingST: 1000,
         fixedNotifiedValueOrRetailPrice: 0,
         salesTaxApplicable: 180,
         salesTaxWithheldAtSource: 0,
-        extraTax: "",
+        extraTax: 0,
         furtherTax: 0,
         sroScheduleNo: "",
         fedPayable: 0,
         discount: 0,
-        saleType: "",
+        saleType: "Goods at standard rate (default)",
         sroItemSerialNo: "",
       },
     ],
