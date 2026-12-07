@@ -58,6 +58,26 @@ function unwrapInvoice(body: unknown): unknown {
   return body;
 }
 
+/**
+ * FBR sometimes returns JSON with a trailing comma. Try a normal parse first,
+ * then remove trailing commas so the UI can show the structured response.
+ */
+function parseFbrJson(raw: string): unknown {
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(raw);
+  } catch {
+    try {
+      return JSON.parse(raw.replace(/,\s*([}\]])/g, "$1"));
+    } catch {
+      return null;
+    }
+  }
+}
+
 export async function GET() {
   if (!isFbrTestEnabled()) {
     return disabledResponse();
@@ -81,7 +101,10 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const requestId = crypto.randomUUID();
+
   if (!isFbrTestEnabled()) {
+    console.warn(`[fbr-test][${requestId}] Route is disabled.`);
     return disabledResponse();
   }
 
@@ -90,6 +113,7 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch {
+    console.warn(`[fbr-test][${requestId}] Request body was not valid JSON.`);
     return Response.json(
       { ok: false, error: "Request body must be valid JSON." },
       { status: 400 }
@@ -100,6 +124,9 @@ export async function POST(request: NextRequest) {
   const invoice = unwrapInvoice(body);
 
   if (!invoice || typeof invoice !== "object" || Array.isArray(invoice)) {
+    console.warn(
+      `[fbr-test][${requestId}] Request body was not an invoice object.`
+    );
     return Response.json(
       { ok: false, error: "Request body must be an invoice JSON object." },
       { status: 400 }
@@ -110,6 +137,15 @@ export async function POST(request: NextRequest) {
     process.env.FBR_SANDBOX_TOKEN?.trim() || FALLBACK_SANDBOX_TOKEN;
   const endpoint = FBR_SANDBOX_ENDPOINTS[mode];
   const startedAt = Date.now();
+
+  console.log(`[fbr-test][${requestId}] Sending invoice to FBR`, {
+    mode,
+    endpoint,
+    tokenSource: process.env.FBR_SANDBOX_TOKEN
+      ? "FBR_SANDBOX_TOKEN"
+      : "built-in sandbox token",
+    invoice,
+  });
 
   try {
     const upstream = await fetch(endpoint, {
@@ -128,10 +164,19 @@ export async function POST(request: NextRequest) {
     let parsed: unknown = null;
 
     try {
-      parsed = raw ? JSON.parse(raw) : null;
+      parsed = parseFbrJson(raw);
     } catch {
       // FBR sometimes returns XML/HTML (for example WSO2 endpoint faults).
     }
+
+    console.log(`[fbr-test][${requestId}] FBR responded`, {
+      upstreamStatus: upstream.status,
+      upstreamOk: upstream.ok,
+      durationMs: Date.now() - startedAt,
+      contentType: upstream.headers.get("content-type"),
+      response: parsed,
+      ...(parsed === null ? { rawResponse: raw.slice(0, 4000) } : {}),
+    });
 
     // 204/304 cannot carry a response body, so don't mirror those statuses.
     const proxyStatus =
@@ -140,6 +185,7 @@ export async function POST(request: NextRequest) {
     return Response.json(
       {
         ok: upstream.ok,
+        requestId,
         mode,
         endpoint,
         upstreamStatus: upstream.status,
@@ -150,9 +196,12 @@ export async function POST(request: NextRequest) {
       { status: proxyStatus }
     );
   } catch (error) {
+    console.error(`[fbr-test][${requestId}] FBR request failed`, error);
+
     return Response.json(
       {
         ok: false,
+        requestId,
         mode,
         endpoint,
         upstreamStatus: null,

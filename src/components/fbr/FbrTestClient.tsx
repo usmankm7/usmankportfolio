@@ -18,6 +18,7 @@ type FbrValidationResponse = {
 
 type FbrTestResult = {
   ok: boolean;
+  requestId?: string;
   mode: FbrSandboxMode;
   endpoint: string;
   upstreamStatus: number | null;
@@ -129,8 +130,11 @@ export default function FbrTestClient({
     setResult(null);
     setCopied(false);
 
+    const endpoint = `/fbr-test/api?mode=${mode}`;
+    console.log(`[fbr-test] POST ${endpoint}`, parsed.value);
+
     try {
-      const response = await fetch(`/fbr-test/api?mode=${mode}`, {
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -140,8 +144,13 @@ export default function FbrTestClient({
       });
 
       const body = (await response.json()) as FbrTestResult;
+      console.log(
+        `[fbr-test] Proxy response (HTTP ${response.status})`,
+        body
+      );
       setResult(body);
     } catch (error) {
+      console.error("[fbr-test] Request failed", error);
       setClientError(
         error instanceof Error
           ? error.message
@@ -319,6 +328,14 @@ export default function FbrTestClient({
                   <span className="text-xs text-muted-foreground">
                     {result.durationMs} ms
                   </span>
+                  {result.requestId && (
+                    <span
+                      className="font-mono text-xs text-muted-foreground"
+                      title={result.requestId}
+                    >
+                      ID {result.requestId.slice(0, 8)}
+                    </span>
+                  )}
                 </div>
 
                 <div className="text-xs text-muted-foreground">
@@ -411,6 +428,14 @@ export default function FbrTestClient({
             <code className="block break-all">
               {FBR_SANDBOX_ENDPOINTS.validate}
             </code>
+          </div>
+
+          <div className="mt-4 rounded-lg border border-border bg-surface-elevated p-3 text-xs text-muted-foreground">
+            <p className="mb-1 font-medium text-foreground">Debugging</p>
+            Browser logs are prefixed with{" "}
+            <code className="font-mono">[fbr-test]</code>. The same request ID
+            appears in the Vercel function logs, so you can match the browser
+            request to the server-side FBR response.
           </div>
         </Card>
       </div>
