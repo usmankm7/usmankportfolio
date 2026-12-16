@@ -4,70 +4,77 @@ import { useMemo, useState } from "react";
 
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
-import {
-  FBR_SANDBOX_ENDPOINTS,
-  type FbrSandboxMode,
-} from "@/lib/fbr/sandbox";
+import { FBR_ENDPOINTS } from "@/lib/fbr/endpoints";
+import { evaluateFbrResponse } from "@/lib/fbr/response";
+import type {
+  FbrEnvironment,
+  FbrEvaluation,
+  FbrMode,
+  FbrProxyResponse,
+  FbrRegistrationType,
+  ReferenceValidationResult,
+  RegistrationLookupResponse,
+} from "@/lib/fbr/types";
 
-type FbrValidationResponse = {
-  statusCode?: string;
-  status?: string;
-  errorCode?: string;
-  error?: string;
+type LookupState = {
+  loading: boolean;
+  message: string | null;
+  error: string | null;
 };
 
-type FbrTestResult = {
-  ok: boolean;
-  requestId?: string;
-  mode: FbrSandboxMode;
-  endpoint: string;
-  upstreamStatus: number | null;
-  durationMs: number;
-  response: unknown;
-  rawResponse?: string;
-  error?: string;
+type Verdict = {
+  label: string;
+  tone: "success" | "error";
+  evaluation: FbrEvaluation;
 };
 
-function getValidation(
-  result: FbrTestResult
-): FbrValidationResponse | null {
-  if (!result.response || typeof result.response !== "object") {
-    return null;
-  }
-
-  const value = (result.response as { validationResponse?: unknown })
-    .validationResponse;
-
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-
-  return value as FbrValidationResponse;
+function getProxyError(result: FbrProxyResponse): string | null {
+  return "error" in result && typeof result.error === "string"
+    ? result.error
+    : null;
 }
 
-function getResultBadge(result: FbrTestResult) {
-  const validation = getValidation(result);
+function getProxyErrorCode(result: FbrProxyResponse): string | null {
+  return "code" in result && typeof result.code === "string"
+    ? result.code
+    : null;
+}
 
-  if (result.error || result.upstreamStatus === null) {
-    return { label: "Proxy error", tone: "error" as const };
+function getVerdict(result: FbrProxyResponse): Verdict {
+  const evaluation =
+    result.evaluation ?? evaluateFbrResponse(result.response);
+  const proxyError = getProxyError(result);
+
+  if (proxyError || result.upstreamStatus === null) {
+    return {
+      label:
+        getProxyErrorCode(result) === "RATE_LIMITED"
+          ? "Rate limited"
+          : "Proxy error",
+      tone: "error",
+      evaluation,
+    };
   }
 
-  if (validation?.statusCode === "00") {
-    return { label: "Valid", tone: "success" as const };
+  if (evaluation.valid) {
+    return { label: "Valid", tone: "success", evaluation };
   }
 
-  if (validation?.status) {
-    return { label: validation.status, tone: "error" as const };
+  if (evaluation.kind === "malformed") {
+    return { label: "Non-JSON response", tone: "error", evaluation };
   }
 
-  if (result.ok) {
-    return { label: "Success", tone: "success" as const };
+  if (evaluation.kind === "invalid") {
+    return { label: "Invalid", tone: "error", evaluation };
   }
 
-  return {
-    label: `HTTP ${result.upstreamStatus}`,
-    tone: "error" as const,
-  };
+  return { label: "Unexpected response", tone: "error", evaluation };
+}
+
+function getIssueScopeLabel(scope: string, itemSNo?: string): string {
+  if (scope === "item") return `Item ${itemSNo ?? "?"}`;
+  if (scope === "invoice") return "Invoice";
+  return "Response";
 }
 
 function Spinner() {
@@ -79,16 +86,87 @@ function Spinner() {
   );
 }
 
+function ReferenceCheckPanel({
+  result,
+}: {
+  result: ReferenceValidationResult;
+}) {
+  const tone = !result.ok
+    ? "border-red-500/20 bg-red-500/10"
+    : result.warnings.length > 0
+      ? "border-amber-500/30 bg-amber-500/10"
+      : "border-emerald-500/20 bg-emerald-500/10";
+
+  const summary = !result.ok
+    ? `${result.errors.length} issue${result.errors.length === 1 ? "" : "s"}`
+    : result.warnings.length > 0
+      ? `passed with ${result.warnings.length} warning${
+          result.warnings.length === 1 ? "" : "s"
+        }`
+      : "passed";
+
+  return (
+    <div className={`rounded-lg border p-3 text-xs ${tone}`}>
+      <p className="font-medium text-foreground">
+        Reference-data checks: {summary}
+      </p>
+
+      {result.errors.length > 0 && (
+        <ul className="mt-2 space-y-1.5">
+          {result.errors.map((issue, index) => (
+            <li
+              key={`ref-error-${issue.field}-${index}`}
+              className="text-red-700 dark:text-red-300"
+            >
+              <span className="font-mono">{issue.field}</span>
+              {issue.code ? (
+                <span className="font-mono"> [{issue.code}]</span>
+              ) : null}
+              : {issue.message}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {result.warnings.length > 0 && (
+        <ul className="mt-2 space-y-1.5">
+          {result.warnings.map((issue, index) => (
+            <li
+              key={`ref-warning-${issue.field}-${index}`}
+              className="text-amber-700 dark:text-amber-300"
+            >
+              <span className="font-mono">{issue.field}</span>: {issue.message}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function FbrTestClient({
   initialInvoiceJson,
+  environment,
+  accessKeyRequired,
 }: {
   initialInvoiceJson: string;
+  environment: FbrEnvironment;
+  accessKeyRequired: boolean;
 }) {
   const [invoiceJson, setInvoiceJson] = useState(initialInvoiceJson);
-  const [result, setResult] = useState<FbrTestResult | null>(null);
-  const [runningMode, setRunningMode] = useState<FbrSandboxMode | null>(null);
+  const [result, setResult] = useState<FbrProxyResponse | null>(null);
+  const [runningMode, setRunningMode] = useState<FbrMode | null>(null);
   const [clientError, setClientError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [accessKey, setAccessKey] = useState("");
+  const [lookupState, setLookupState] = useState<LookupState>({
+    loading: false,
+    message: null,
+    error: null,
+  });
+
+  const isSandbox = environment === "sandbox";
+  const endpoints = FBR_ENDPOINTS[environment];
 
   const parsed = useMemo(() => {
     try {
@@ -118,11 +196,30 @@ export default function FbrTestClient({
 
   const isRunning = runningMode !== null;
 
-  async function run(mode: FbrSandboxMode) {
+  function getAccessKeyHeader(): Record<string, string> {
+    const key = accessKey.trim();
+    return key ? { "x-fbr-test-key": key } : {};
+  }
+
+  function requireAccessKey(): boolean {
+    if (accessKeyRequired && !accessKey.trim()) {
+      setClientError(
+        "Enter the access key for this deployment before sending a request."
+      );
+      return false;
+    }
+    return true;
+  }
+
+  async function run(mode: FbrMode) {
     setClientError(null);
 
     if (parsed.error) {
       setClientError(`Fix the JSON before sending: ${parsed.error}`);
+      return;
+    }
+
+    if (!requireAccessKey()) {
       return;
     }
 
@@ -139,11 +236,27 @@ export default function FbrTestClient({
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
+          ...getAccessKeyHeader(),
         },
         body: JSON.stringify(parsed.value),
       });
 
-      const body = (await response.json()) as FbrTestResult;
+      const text = await response.text();
+      let body: FbrProxyResponse | null = null;
+
+      try {
+        body = JSON.parse(text) as FbrProxyResponse;
+      } catch {
+        console.error(
+          "[fbr-test] Proxy returned a non-JSON response",
+          text.slice(0, 500)
+        );
+        setClientError(
+          `The proxy returned HTTP ${response.status} with a non-JSON body.`
+        );
+        return;
+      }
+
       console.log(
         `[fbr-test] Proxy response (HTTP ${response.status})`,
         body
@@ -161,16 +274,135 @@ export default function FbrTestClient({
     }
   }
 
+  async function autoSelectScenario() {
+    setLookupState({ loading: true, message: null, error: null });
+
+    if (parsed.error) {
+      setLookupState({
+        loading: false,
+        message: null,
+        error: "Fix the JSON before selecting a scenario.",
+      });
+      return;
+    }
+
+    if (!parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) {
+      setLookupState({
+        loading: false,
+        message: null,
+        error: "The payload must be an invoice JSON object.",
+      });
+      return;
+    }
+
+    if (!requireAccessKey()) {
+      setLookupState({
+        loading: false,
+        message: null,
+        error: "Enter the access key for this deployment before looking up the buyer.",
+      });
+      return;
+    }
+
+    const invoiceRecord = parsed.value as Record<string, unknown>;
+    const buyerNtn =
+      typeof invoiceRecord.buyerNTNCNIC === "string"
+        ? invoiceRecord.buyerNTNCNIC.trim()
+        : "";
+
+    if (!buyerNtn) {
+      setLookupState({
+        loading: false,
+        message: null,
+        error: "Add buyerNTNCNIC before selecting a scenario.",
+      });
+      return;
+    }
+
+    const lookupEndpoint = `/fbr-test/api?action=registration-type&ntn=${encodeURIComponent(
+      buyerNtn
+    )}`;
+
+    try {
+      const response = await fetch(lookupEndpoint, {
+        headers: {
+          Accept: "application/json",
+          ...getAccessKeyHeader(),
+        },
+      });
+      const body = (await response.json()) as RegistrationLookupResponse;
+      console.log(
+        `[fbr-test] Buyer registration lookup (HTTP ${response.status})`,
+        body
+      );
+
+      if (
+        !response.ok ||
+        !body.ok ||
+        !body.registrationType ||
+        body.registrationType === "Unknown"
+      ) {
+        setLookupState({
+          loading: false,
+          message: null,
+          error:
+            body.error ?? `Buyer lookup failed with HTTP ${response.status}.`,
+        });
+        return;
+      }
+
+      const registrationType: FbrRegistrationType = body.registrationType;
+      const scenarioId =
+        registrationType === "Registered" ? "SN001" : "SN002";
+      const updated: Record<string, unknown> = {
+        ...invoiceRecord,
+        buyerRegistrationType: registrationType,
+        scenarioId,
+      };
+
+      setInvoiceJson(JSON.stringify(updated, null, 2));
+      setResult(null);
+      setClientError(null);
+      setLookupState({
+        loading: false,
+        message: `Buyer ${
+          body.registrationNo ?? buyerNtn
+        } is ${registrationType}. Set scenarioId to ${scenarioId}.`,
+        error: null,
+      });
+    } catch (error) {
+      console.error("[fbr-test] Buyer lookup failed", error);
+      setLookupState({
+        loading: false,
+        message: null,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Could not look up buyer registration type.",
+      });
+    }
+  }
+
   function formatInvoice() {
     if (parsed.error) return;
     setInvoiceJson(JSON.stringify(parsed.value, null, 2));
+  }
+
+  function resetInvoice() {
+    setInvoiceJson(initialInvoiceJson);
+    setLookupState({ loading: false, message: null, error: null });
+    setClientError(null);
+    setResult(null);
   }
 
   async function copyResponse() {
     if (!result) return;
 
     const text =
-      result.rawResponse ?? JSON.stringify(result.response, null, 2);
+      result.rawResponse ??
+      (result.response === null || result.response === undefined
+        ? getProxyError(result) ?? "null"
+        : JSON.stringify(result.response, null, 2));
 
     try {
       await navigator.clipboard.writeText(text);
@@ -180,8 +412,10 @@ export default function FbrTestClient({
     }
   }
 
-  const badge = result ? getResultBadge(result) : null;
-  const validation = result ? getValidation(result) : null;
+  const verdict = result ? getVerdict(result) : null;
+  const hasRawContent = result
+    ? Boolean(result.rawResponse) || result.response !== null
+    : false;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(340px,400px)]">
@@ -192,10 +426,25 @@ export default function FbrTestClient({
               Invoice payload
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              JSON posted to the selected FBR sandbox endpoint.
+              JSON posted to the selected FBR {environment} endpoint.
+              {isSandbox
+                ? ""
+                : " scenarioId is removed before production submission."}
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {isSandbox && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={autoSelectScenario}
+                disabled={
+                  isRunning || lookupState.loading || Boolean(parsed.error)
+                }
+              >
+                {lookupState.loading ? "Looking up..." : "Pick scenario"}
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="sm"
@@ -204,11 +453,7 @@ export default function FbrTestClient({
             >
               Format
             </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setInvoiceJson(initialInvoiceJson)}
-            >
+            <Button variant="secondary" size="sm" onClick={resetInvoice}>
               Reset
             </Button>
           </div>
@@ -239,11 +484,46 @@ export default function FbrTestClient({
                 : ` · ${itemCount} item${itemCount === 1 ? "" : "s"}`}
             </p>
           )}
+          {lookupState.error && (
+            <p className="text-xs text-red-600 dark:text-red-400">
+              {lookupState.error}
+            </p>
+          )}
+          {lookupState.message && (
+            <p className="text-xs text-emerald-600 dark:text-emerald-400">
+              {lookupState.message}
+            </p>
+          )}
         </div>
 
         {clientError && (
           <div className="mt-4 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-400">
             {clientError}
+          </div>
+        )}
+
+        {accessKeyRequired && (
+          <div className="mt-4">
+            <label
+              htmlFor="fbr-test-access-key"
+              className="text-xs font-medium text-foreground"
+            >
+              Access key
+            </label>
+            <input
+              id="fbr-test-access-key"
+              type="password"
+              value={accessKey}
+              onChange={(event) => setAccessKey(event.target.value)}
+              autoComplete="off"
+              placeholder="Required by this deployment"
+              className="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/30"
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Sent as the{" "}
+              <code className="font-mono">x-fbr-test-key</code> header on
+              requests to this route. Kept in memory for this page only.
+            </p>
           </div>
         )}
 
@@ -275,9 +555,15 @@ export default function FbrTestClient({
 
         <p className="mt-3 text-xs text-muted-foreground">
           Submit calls{" "}
-          <code className="font-mono">postinvoicedata_sb</code>. Validate calls{" "}
-          <code className="font-mono">validateinvoicedata_sb</code>. Both use
-          the sandbox bearer token from the server.
+          <code className="font-mono">
+            {isSandbox ? "postinvoicedata_sb" : "postinvoicedata"}
+          </code>
+          . Validate calls{" "}
+          <code className="font-mono">
+            {isSandbox ? "validateinvoicedata_sb" : "validateinvoicedata"}
+          </code>
+          . Both use the server-side bearer token for the{" "}
+          {environment} environment.
         </p>
       </Card>
 
@@ -289,10 +575,10 @@ export default function FbrTestClient({
                 FBR response
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Raw response returned by the sandbox.
+                Raw response returned by {environment}.
               </p>
             </div>
-            {result && (
+            {result && hasRawContent && (
               <Button
                 type="button"
                 variant="ghost"
@@ -310,17 +596,17 @@ export default function FbrTestClient({
                 <Spinner />
                 Sending to FBR...
               </div>
-            ) : result && badge ? (
+            ) : result && verdict ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                      badge.tone === "success"
+                      verdict.tone === "success"
                         ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                         : "bg-red-500/10 text-red-600 dark:text-red-400"
                     }`}
                   >
-                    {badge.label}
+                    {verdict.label}
                   </span>
                   <span className="text-xs text-muted-foreground">
                     HTTP {result.upstreamStatus ?? "—"}
@@ -338,32 +624,92 @@ export default function FbrTestClient({
                   )}
                 </div>
 
-                <div className="text-xs text-muted-foreground">
-                  <span className="font-medium text-foreground">
-                    {result.mode}
-                  </span>
-                  {" · "}
-                  <span className="break-all font-mono">
-                    {result.endpoint}
-                  </span>
-                </div>
-
-                {validation?.error && (
-                  <p className="text-sm text-red-600 dark:text-red-400">
-                    {validation.error}
-                  </p>
+                {result.mode && result.endpoint && (
+                  <div className="text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">
+                      {result.mode}
+                    </span>
+                    {result.environment ? ` · ${result.environment}` : ""}
+                    {" · "}
+                    <span className="break-all font-mono">
+                      {result.endpoint}
+                    </span>
+                  </div>
                 )}
 
-                {result.error && (
-                  <p className="text-sm text-red-600 dark:text-red-400">
-                    {result.error}
-                  </p>
+                {getProxyError(result) && (
+                  <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-400">
+                    {getProxyError(result)}
+                  </div>
                 )}
 
-                <pre className="max-h-[480px] overflow-auto rounded-lg border border-border bg-surface-elevated p-4 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
-                  {result.rawResponse ??
-                    JSON.stringify(result.response, null, 2)}
-                </pre>
+                {result.upstreamStatus !== null && verdict.evaluation.valid && (
+                  <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-300">
+                    {verdict.evaluation.invoiceNumber
+                      ? `FBR accepted the invoice. Invoice number: ${verdict.evaluation.invoiceNumber}`
+                      : "FBR marked the invoice as Valid."}
+                  </div>
+                )}
+
+                {result.upstreamStatus !== null &&
+                  verdict.evaluation.issues.length > 0 && (
+                    <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3">
+                      <p className="text-xs font-semibold tracking-wide text-red-600 uppercase dark:text-red-400">
+                        FBR validation errors
+                      </p>
+                      <ul className="mt-2 space-y-2">
+                        {verdict.evaluation.issues.map((issue, index) => (
+                          <li
+                            key={`fbr-issue-${issue.scope}-${
+                              issue.itemSNo ?? "x"
+                            }-${issue.code ?? "none"}-${index}`}
+                            className="text-sm text-red-700 dark:text-red-300"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
+                              <span className="rounded bg-red-500/10 px-1.5 py-0.5">
+                                {getIssueScopeLabel(
+                                  issue.scope,
+                                  issue.itemSNo
+                                )}
+                              </span>
+                              {issue.code && (
+                                <span className="font-mono">
+                                  [{issue.code}]
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1">
+                              {issue.friendly ?? issue.message}
+                            </p>
+                            {issue.friendly && issue.message && (
+                              <p className="mt-0.5 text-xs opacity-80">
+                                {issue.message}
+                              </p>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                {result.notes && result.notes.length > 0 && (
+                  <ul className="space-y-1 rounded-lg border border-border bg-surface-elevated p-3 text-xs text-muted-foreground">
+                    {result.notes.map((note, index) => (
+                      <li key={`note-${index}`}>{note}</li>
+                    ))}
+                  </ul>
+                )}
+
+                {result.referenceValidation && (
+                  <ReferenceCheckPanel result={result.referenceValidation} />
+                )}
+
+                {hasRawContent && (
+                  <pre className="max-h-[480px] overflow-auto rounded-lg border border-border bg-surface-elevated p-4 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
+                    {result.rawResponse ??
+                      JSON.stringify(result.response, null, 2)}
+                  </pre>
+                )}
               </div>
             ) : (
               <div className="flex flex-col items-center gap-2 py-10 text-center">
@@ -386,26 +732,41 @@ export default function FbrTestClient({
             What FBR expects
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            A quick checklist for a valid sandbox submission.
+            A quick checklist for a valid {environment} submission.
           </p>
 
           <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-muted-foreground">
             <li>
               <span className="text-foreground">Seller NTN/CNIC</span> must be 7
-              digits (NTN) or 13 digits (CNIC) and authorized for the sandbox
-              token. A mismatch returns error{" "}
-              <code className="font-mono text-xs">0401</code>.
+              digits (NTN) or 13 digits (CNIC) and authorized for the token. A
+              seller mismatch returns error{" "}
+              <code className="font-mono text-xs">0401</code>; a buyer
+              authorization mismatch returns{" "}
+              <code className="font-mono text-xs">0402</code>.
             </li>
             <li>
               <span className="text-foreground">Buyer details</span> must match
-              the registration type (registered or unregistered).
+              the registration type (registered or unregistered). FBR&apos;s{" "}
+              <code className="font-mono text-xs">Get_Reg_Type</code> lookup is
+              used to check this.
             </li>
             <li>
-              <span className="text-foreground">Scenario ID</span> selects the
-              invoice scenario. The sample uses{" "}
-              <code className="font-mono text-xs">SN002</code> for unregistered
-              buyers. Use <code className="font-mono text-xs">SN001</code> for a
-              registered buyer.
+              <span className="text-foreground">Scenario ID</span>{" "}
+              {isSandbox ? (
+                <>
+                  selects the sandbox scenario. The sample uses{" "}
+                  <code className="font-mono text-xs">SN002</code> for
+                  unregistered buyers; use{" "}
+                  <code className="font-mono text-xs">SN001</code> for a
+                  registered buyer. If it is missing for a standard-rate
+                  invoice, the proxy picks SN001/SN002 from the buyer NTN.
+                </>
+              ) : (
+                <>
+                  is sandbox-only and is removed from production payloads before
+                  sending.
+                </>
+              )}
             </li>
             <li>
               <span className="text-foreground">Sale type</span> must match the
@@ -416,29 +777,39 @@ export default function FbrTestClient({
               .
             </li>
             <li>
-              <span className="text-foreground">Items</span> need an HS code,
-              UoM, rate as a string (for example{" "}
+              <span className="text-foreground">Items</span> need a valid HS
+              code, UoM, rate as a string (for example{" "}
               <code className="font-mono text-xs">18%</code>), and numeric
               values. The sample uses HS code{" "}
-              <code className="font-mono text-xs">0101.2100</code>.
+              <code className="font-mono text-xs">0101.2100</code>. Province,
+              HS/UoM, rate, sale type, SRO and buyer registration references
+              are checked against FBR reference APIs.
             </li>
           </ul>
 
-          <div className="mt-4 rounded-lg border border-border bg-surface-elevated p-3 text-xs text-muted-foreground">
-            <p className="mb-1 font-medium text-foreground">Sandbox note</p>
-            The validate endpoint can intermittently return a WSO2
-            &quot;endpoint suspended&quot; fault. If that happens, retry or use
-            Submit.
-          </div>
+          {isSandbox ? (
+            <div className="mt-4 rounded-lg border border-border bg-surface-elevated p-3 text-xs text-muted-foreground">
+              <p className="mb-1 font-medium text-foreground">Sandbox note</p>
+              The validate endpoint can intermittently return a WSO2
+              &quot;endpoint suspended&quot; fault. If that happens, retry or
+              use Submit.
+            </div>
+          ) : (
+            <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-muted-foreground">
+              <p className="mb-1 font-medium text-foreground">
+                Production note
+              </p>
+              Production requests use a separate{" "}
+              <code className="font-mono">FBR_PRODUCTION_TOKEN</code> and
+              require <code className="font-mono">FBR_PRODUCTION_ENABLED=true</code>.
+              Invoices submitted here are real production submissions.
+            </div>
+          )}
 
           <div className="mt-4 space-y-1 text-xs text-muted-foreground">
             <p className="font-medium text-foreground">Endpoints</p>
-            <code className="block break-all">
-              {FBR_SANDBOX_ENDPOINTS.submit}
-            </code>
-            <code className="block break-all">
-              {FBR_SANDBOX_ENDPOINTS.validate}
-            </code>
+            <code className="block break-all">{endpoints.submit}</code>
+            <code className="block break-all">{endpoints.validate}</code>
           </div>
 
           <div className="mt-4 rounded-lg border border-border bg-surface-elevated p-3 text-xs text-muted-foreground">
