@@ -17,7 +17,8 @@ import {
   getClientIp,
   isAllowedOrigin,
 } from "@/lib/fbr/security";
-import { createSampleInvoice } from "@/lib/fbr/sandbox";
+import { createSampleInvoice, getServiceScenarioId } from "@/lib/fbr/sandbox";
+import { FbrRelayError, fbrFetch } from "@/lib/fbr/transport";
 import type {
   FbrEnvironment,
   FbrEvaluation,
@@ -209,7 +210,8 @@ type UpstreamResult =
       raw: "";
       contentType: null;
       error: string;
-      isTimeout: boolean;
+      code: "FBR_TIMEOUT" | "FBR_RELAY_ERROR" | "FBR_NETWORK_ERROR";
+      possiblySent: boolean;
       durationMs: number;
     };
 
@@ -221,7 +223,7 @@ async function callFbr(
   const startedAt = Date.now();
 
   try {
-    const upstream = await fetch(endpoint, {
+    const upstream = await fbrFetch(endpoint, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -245,6 +247,7 @@ async function callFbr(
       durationMs: Date.now() - startedAt,
     };
   } catch (error) {
+    const relayError = error instanceof FbrRelayError ? error : null;
     const isTimeout =
       error instanceof Error &&
       (error.name === "TimeoutError" || error.name === "AbortError");
@@ -256,7 +259,12 @@ async function callFbr(
       raw: "",
       contentType: null,
       error: errorMessage(error),
-      isTimeout,
+      code: isTimeout
+        ? "FBR_TIMEOUT"
+        : relayError
+          ? "FBR_RELAY_ERROR"
+          : "FBR_NETWORK_ERROR",
+      possiblySent: relayError ? relayError.possiblySent : true,
       durationMs: Date.now() - startedAt,
     };
   }
@@ -265,6 +273,8 @@ async function callFbr(
 /**
  * Prepare the outgoing payload:
  * - production: remove scenarioId (sandbox only);
+ * - sandbox: when scenarioId is missing for a services invoice, select SN018
+ *   or SN019 from the sale type;
  * - sandbox: when scenarioId is missing for a standard-rate invoice, look up
  *   the buyer via Get_Reg_Type and select SN001 or SN002 automatically.
  */
@@ -291,6 +301,15 @@ async function prepareInvoice(
       : "";
 
   if (scenarioId) {
+    return { invoice: outgoing, notes };
+  }
+
+  const serviceScenarioId = getServiceScenarioId(outgoing.items);
+  if (serviceScenarioId) {
+    outgoing.scenarioId = serviceScenarioId;
+    notes.push(
+      `Auto-selected scenarioId ${serviceScenarioId} from the item sale type.`
+    );
     return { invoice: outgoing, notes };
   }
 
@@ -407,6 +426,7 @@ export async function GET(request: NextRequest) {
     name: "FBR DI test proxy",
     environment: publicConfig.environment,
     endpoints: publicConfig.endpoints,
+    connection: publicConfig.connection,
     token: {
       configured: publicConfig.tokenConfigured,
       source: publicConfig.tokenSource,
@@ -530,6 +550,7 @@ export async function POST(request: NextRequest) {
         mode,
         environment: config.environment,
         endpoint,
+        connection: config.connection,
         tokenSource: config.tokenSource,
         notes,
         invoice: outgoingInvoice,
@@ -567,9 +588,15 @@ export async function POST(request: NextRequest) {
       `[fbr-test][${requestId}] FBR request failed: ${upstreamResult.error}`
     );
 
-    const error = upstreamResult.isTimeout
-      ? `FBR did not respond within ${REQUEST_TIMEOUT_MS / 1000} seconds.`
-      : `Could not reach FBR: ${upstreamResult.error || "unknown error"}`;
+    const reason =
+      upstreamResult.code === "FBR_TIMEOUT"
+        ? `FBR did not respond within ${REQUEST_TIMEOUT_MS / 1000} seconds.`
+        : `Could not reach FBR: ${upstreamResult.error || "unknown error"}`;
+    // FBR may have recorded the invoice even though its answer never arrived.
+    const error =
+      upstreamResult.possiblySent && mode === "submit"
+        ? `${reason} The invoice may still have been recorded, so check IRIS before sending it again.`
+        : reason;
 
     return jsonResponse(
       {
@@ -582,7 +609,7 @@ export async function POST(request: NextRequest) {
         durationMs: upstreamResult.durationMs,
         response: null,
         error,
-        code: upstreamResult.isTimeout ? "FBR_TIMEOUT" : "FBR_NETWORK_ERROR",
+        code: upstreamResult.code,
         referenceValidation,
         notes,
       } satisfies FbrProxyResponse,

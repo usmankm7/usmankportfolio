@@ -5,6 +5,7 @@ import { FBR_ENDPOINTS } from "../src/lib/fbr/endpoints";
 import {
   createSampleInvoice,
   formatKarachiDate,
+  getServiceScenarioId,
 } from "../src/lib/fbr/sandbox";
 
 test("formatKarachiDate uses Asia/Karachi rather than UTC", () => {
@@ -70,4 +71,37 @@ test("sandbox and production endpoints match the PRAL specification", () => {
     FBR_ENDPOINTS.production.validate,
     "https://gw.fbr.gov.pk/di_data/v1/di/validateinvoicedata"
   );
+});
+
+test("service samples carry matching scenario, sale type and totals", () => {
+  for (const [scenarioId, saleType] of [
+    ["SN018", "Services (FED in ST Mode)"],
+    ["SN019", "Services"],
+  ] as const) {
+    const invoice = createSampleInvoice({ scenarioId });
+    const [item] = invoice.items;
+
+    assert.equal(invoice.scenarioId, scenarioId);
+    assert.equal(item.saleType, saleType);
+    assert.match(item.hsCode, /^98/);
+    assert.equal(
+      item.salesTaxApplicable,
+      (item.valueSalesExcludingST * Number.parseFloat(item.rate)) / 100
+    );
+    assert.equal(
+      item.totalValues,
+      item.valueSalesExcludingST + item.salesTaxApplicable
+    );
+    assert.equal(getServiceScenarioId(invoice.items), scenarioId);
+  }
+});
+
+test("getServiceScenarioId ignores goods, mixed and missing items", () => {
+  const goods = createSampleInvoice().items;
+  const services = createSampleInvoice({ scenarioId: "SN019" }).items;
+
+  assert.equal(getServiceScenarioId(goods), null);
+  assert.equal(getServiceScenarioId([...goods, ...services]), null);
+  assert.equal(getServiceScenarioId([]), null);
+  assert.equal(getServiceScenarioId(undefined), null);
 });

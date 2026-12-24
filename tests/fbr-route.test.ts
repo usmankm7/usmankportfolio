@@ -27,6 +27,8 @@ const FBR_ENV_KEYS = [
   "FBR_ENVIRONMENT",
   "FBR_PRODUCTION_ENABLED",
   "FBR_PRODUCTION_TOKEN",
+  "FBR_RELAY_KEY",
+  "FBR_RELAY_URL",
   "FBR_SANDBOX_TOKEN",
   "FBR_TEST_ACCESS_KEY",
   "FBR_TEST_RATE_LIMIT_MAX",
@@ -643,6 +645,35 @@ test("GET info exposes safe config without leaking tokens", async () => {
       JSON.stringify(body).includes(FALLBACK_SANDBOX_TOKEN),
       false
     );
+  } finally {
+    mock.restore();
+  }
+});
+
+test("sandbox auto-selects a service scenario from the sale type", async () => {
+  const mock = installGatewayMock({
+    fbr: () => ({ body: validValidateResponse }),
+  });
+
+  try {
+    const invoice = createSampleInvoice({
+      date: "2026-12-16",
+      scenarioId: "SN019",
+    });
+    delete invoice.scenarioId;
+
+    const response = await POST(makePostRequest(invoice, { mode: "validate" }));
+    assert.equal(response.status, 200);
+
+    const upstream = mock.requests.find((request) =>
+      request.url.startsWith("https://gw.fbr.gov.pk/di_data/")
+    );
+    assert.ok(upstream);
+    const sentInvoice = JSON.parse(String(upstream.init?.body)) as Record<
+      string,
+      unknown
+    >;
+    assert.equal(sentInvoice.scenarioId, "SN019");
   } finally {
     mock.restore();
   }

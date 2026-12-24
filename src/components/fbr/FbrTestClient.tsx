@@ -6,6 +6,12 @@ import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import { FBR_ENDPOINTS } from "@/lib/fbr/endpoints";
 import { evaluateFbrResponse } from "@/lib/fbr/response";
+import {
+  createSampleInvoice,
+  getServiceScenarioId,
+  SAMPLE_SCENARIO_OPTIONS,
+  type SampleScenarioId,
+} from "@/lib/fbr/sandbox";
 import type {
   FbrEnvironment,
   FbrEvaluation,
@@ -353,7 +359,8 @@ export default function FbrTestClient({
 
       const registrationType: FbrRegistrationType = body.registrationType;
       const scenarioId =
-        registrationType === "Registered" ? "SN001" : "SN002";
+        getServiceScenarioId(invoiceRecord.items) ??
+        (registrationType === "Registered" ? "SN001" : "SN002");
       const updated: Record<string, unknown> = {
         ...invoiceRecord,
         buyerRegistrationType: registrationType,
@@ -388,11 +395,17 @@ export default function FbrTestClient({
     setInvoiceJson(JSON.stringify(parsed.value, null, 2));
   }
 
-  function resetInvoice() {
-    setInvoiceJson(initialInvoiceJson);
+  function replaceInvoice(json: string) {
+    setInvoiceJson(json);
     setLookupState({ loading: false, message: null, error: null });
     setClientError(null);
     setResult(null);
+  }
+
+  function loadSample(scenarioId: SampleScenarioId) {
+    replaceInvoice(
+      JSON.stringify(createSampleInvoice({ environment, scenarioId }), null, 2)
+    );
   }
 
   async function copyResponse() {
@@ -453,11 +466,32 @@ export default function FbrTestClient({
             >
               Format
             </Button>
-            <Button variant="secondary" size="sm" onClick={resetInvoice}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => replaceInvoice(initialInvoiceJson)}
+            >
               Reset
             </Button>
           </div>
         </div>
+
+        {isSandbox && (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">Load sample:</span>
+            {SAMPLE_SCENARIO_OPTIONS.map(({ id, label }) => (
+              <Button
+                key={id}
+                variant="secondary"
+                size="sm"
+                onClick={() => loadSample(id)}
+                disabled={isRunning}
+              >
+                {id} · {label}
+              </Button>
+            ))}
+          </div>
+        )}
 
         <div className="mt-4 space-y-2">
           <textarea
@@ -754,12 +788,11 @@ export default function FbrTestClient({
               <span className="text-foreground">Scenario ID</span>{" "}
               {isSandbox ? (
                 <>
-                  selects the sandbox scenario. The sample uses{" "}
-                  <code className="font-mono text-xs">SN002</code> for
-                  unregistered buyers; use{" "}
-                  <code className="font-mono text-xs">SN001</code> for a
-                  registered buyer. If it is missing for a standard-rate
-                  invoice, the proxy picks SN001/SN002 from the buyer NTN.
+                  selects the sandbox scenario and must be one listed as
+                  eligible in IRIS; other scenarios can validate without
+                  counting towards approval. If it is missing, the proxy picks
+                  SN018/SN019 from a services sale type, or SN001/SN002 from
+                  the buyer NTN for standard-rate goods.
                 </>
               ) : (
                 <>
@@ -774,14 +807,19 @@ export default function FbrTestClient({
               <code className="font-mono text-xs">
                 Goods at standard rate (default)
               </code>
-              .
+              , for SN018{" "}
+              <code className="font-mono text-xs">
+                Services (FED in ST Mode)
+              </code>{" "}
+              and for SN019{" "}
+              <code className="font-mono text-xs">Services</code>.
             </li>
             <li>
               <span className="text-foreground">Items</span> need a valid HS
               code, UoM, rate as a string (for example{" "}
               <code className="font-mono text-xs">18%</code>), and numeric
-              values. The sample uses HS code{" "}
-              <code className="font-mono text-xs">0101.2100</code>. Province,
+              values. Services use HS codes starting with{" "}
+              <code className="font-mono text-xs">98</code>. Province,
               HS/UoM, rate, sale type, SRO and buyer registration references
               are checked against FBR reference APIs.
             </li>

@@ -32,7 +32,10 @@ export default function FbrTestPage() {
   const environment = getFbrEnvironment();
   const accessKeyRequired = isAccessKeyRequired();
   const isProduction = environment === "production";
-  const sampleInvoice = createSampleInvoice({ environment });
+  const sampleInvoice = createSampleInvoice({
+    environment,
+    scenarioId: "SN018",
+  });
 
   return (
     <Container>

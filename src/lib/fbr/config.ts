@@ -1,4 +1,5 @@
 import { FBR_ENDPOINTS } from "./endpoints";
+import { resolveRelayConfig } from "./transport";
 import type { FbrEnvironment, FbrMode } from "./types";
 
 type EnvRecord = Record<string, string | undefined>;
@@ -14,12 +15,16 @@ export type FbrTokenSource =
   | "built-in sandbox token"
   | "FBR_PRODUCTION_TOKEN";
 
+/** Whether FBR calls go out directly or through the fixed-IP relay. */
+export type FbrConnection = "direct" | "relay";
+
 export type ResolvedFbrConfig = {
   environment: FbrEnvironment;
   endpoints: Record<FbrMode, string>;
   token: string;
   tokenSource: FbrTokenSource;
   accessKeyRequired: boolean;
+  connection: FbrConnection;
 };
 
 export type FbrConfigResult =
@@ -52,6 +57,12 @@ export function resolveFbrConfig(
   const endpoints = FBR_ENDPOINTS[environment];
   const accessKeyRequired = isAccessKeyRequired(env);
 
+  const relayConfig = resolveRelayConfig(env);
+  if (!relayConfig.ok) {
+    return { ok: false, code: "FBR_CONFIG_ERROR", error: relayConfig.error };
+  }
+  const connection = relayConfig.relay ? "relay" : "direct";
+
   if (environment === "sandbox") {
     const configuredToken = env.FBR_SANDBOX_TOKEN?.trim();
     return {
@@ -64,6 +75,7 @@ export function resolveFbrConfig(
           ? "FBR_SANDBOX_TOKEN"
           : "built-in sandbox token",
         accessKeyRequired,
+        connection,
       },
     };
   }
@@ -104,6 +116,7 @@ export function resolveFbrConfig(
       token: productionToken,
       tokenSource: "FBR_PRODUCTION_TOKEN",
       accessKeyRequired,
+      connection,
     },
   };
 }
@@ -114,6 +127,7 @@ export type PublicFbrConfig = {
   accessKeyRequired: boolean;
   tokenConfigured: boolean;
   tokenSource: FbrTokenSource | null;
+  connection: FbrConnection | null;
   configurationError: string | null;
 };
 
@@ -129,6 +143,7 @@ export function getPublicFbrConfig(env: EnvRecord = process.env): PublicFbrConfi
       accessKeyRequired: isAccessKeyRequired(env),
       tokenConfigured: false,
       tokenSource: null,
+      connection: null,
       configurationError: resolved.error,
     };
   }
@@ -139,6 +154,7 @@ export function getPublicFbrConfig(env: EnvRecord = process.env): PublicFbrConfi
     accessKeyRequired: resolved.config.accessKeyRequired,
     tokenConfigured: true,
     tokenSource: resolved.config.tokenSource,
+    connection: resolved.config.connection,
     configurationError: null,
   };
 }

@@ -322,3 +322,32 @@ test("lookupRegistrationType normalizes types and accepts JSON with HTTP 500", a
     mockUnknown.restore();
   }
 });
+
+test("service HS codes missing from HS_UOM warn instead of failing", async () => {
+  clearReferenceCache();
+  const mock = setupReferenceMock({
+    hsUom: { body: [] },
+    transactionTypes: {
+      body: [
+        { transactioN_TYPE_ID: 22, transactioN_DESC: "Services (FED in ST Mode)" },
+      ],
+    },
+    rates: { body: [{ ratE_ID: 41, ratE_DESC: "8%", ratE_VALUE: 8 }] },
+  });
+  try {
+    const invoice = createSampleInvoice({
+      date: "2026-12-16",
+      scenarioId: "SN018",
+    });
+    delete invoice.scenarioId;
+    const result = await validateInvoiceReferences(invoice, {
+      token: "test-token",
+    });
+
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.warnings[0]?.field, "items[0].hsCode");
+    assert.equal(result.suggestions.scenarioId, "SN018");
+  } finally {
+    mock.restore();
+  }
+});

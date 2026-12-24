@@ -1,5 +1,6 @@
 import { FBR_REFERENCE_URLS } from "./endpoints";
-import { formatKarachiDate } from "./sandbox";
+import { formatKarachiDate, getServiceScenarioId } from "./sandbox";
+import { fbrFetch } from "./transport";
 import type {
   FbrRegistrationType,
   ReferenceIssue,
@@ -12,8 +13,6 @@ const REFERENCE_TIMEOUT_MS = 8_000;
 const CACHE_TTL_MS = 10 * 60_000;
 const REGISTRATION_CACHE_TTL_MS = 5 * 60_000;
 const HS_ANNEXURE_ID = "3";
-
-type EnvFreeFetch = typeof fetch;
 
 export type ProvinceReference = {
   code: number;
@@ -165,10 +164,9 @@ function buildUrl(
 async function fetchReferenceJson<T>(
   url: string,
   token: string,
-  init: { method?: "GET" | "POST"; body?: string } = {},
-  fetchImpl: EnvFreeFetch = fetch
+  init: { method?: "GET" | "POST"; body?: string } = {}
 ): Promise<T> {
-  const response = await fetchImpl(url, {
+  const response = await fbrFetch(url, {
     method: init.method ?? "GET",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -812,7 +810,8 @@ export async function validateInvoiceReferences(
     }
   } else if (!scenarioId && lookedUpBuyerType) {
     suggestions.scenarioId =
-      lookedUpBuyerType === "Registered" ? "SN001" : "SN002";
+      getServiceScenarioId(invoice.items) ??
+      (lookedUpBuyerType === "Registered" ? "SN001" : "SN002");
   }
 
   const itemsValue = invoice.items;
@@ -897,7 +896,13 @@ export async function validateInvoiceReferences(
           const allowedUoms = await getHsUoms(hsCode, token);
           localChecked.push("items.hsCode");
 
-          if (allowedUoms.length === 0) {
+          // HS_UOM has no rows for service codes (chapter 98), even valid ones.
+          if (allowedUoms.length === 0 && hsCode.startsWith("98")) {
+            localWarnings.push({
+              field: `${fieldPrefix}.hsCode`,
+              message: `FBR's HS_UOM list does not cover service code "${hsCode}", so its UoM could not be pre-checked.`,
+            });
+          } else if (allowedUoms.length === 0) {
             localErrors.push({
               field: `${fieldPrefix}.hsCode`,
               code: "0052",

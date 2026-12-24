@@ -2,6 +2,7 @@ import { FBR_ENDPOINTS } from "./endpoints";
 import type {
   FbrEnvironment,
   FbrInvoice,
+  FbrInvoiceItem,
   FbrMode,
 } from "./types";
 
@@ -35,11 +36,84 @@ export function formatKarachiDate(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+export type SampleScenarioId = "SN002" | "SN018" | "SN019";
+
+/**
+ * Scenario-specific item values. The service samples were accepted by FBR's
+ * sandbox validate endpoint; HS code, sale type, rate and SRO must agree with
+ * each other or FBR returns 0052.
+ */
+const SAMPLE_SCENARIOS: Record<
+  SampleScenarioId,
+  { label: string; item: Partial<FbrInvoiceItem> }
+> = {
+  SN018: {
+    label: "Services (FED in ST mode)",
+    item: {
+      hsCode: "9801.3000",
+      productDescription: "Test service",
+      rate: "8%",
+      totalValues: 1080,
+      salesTaxApplicable: 80,
+      saleType: "Services (FED in ST Mode)",
+    },
+  },
+  SN019: {
+    label: "Services",
+    item: {
+      hsCode: "9815.6000",
+      productDescription: "Test service",
+      rate: "5%",
+      totalValues: 1050,
+      salesTaxApplicable: 50,
+      saleType: "Services",
+      sroScheduleNo: "ICTO TABLE I",
+      sroItemSerialNo: "1(ii)(ii)(a)",
+    },
+  },
+  SN002: {
+    label: "Goods, unregistered buyer",
+    item: {},
+  },
+};
+
+export const SAMPLE_SCENARIO_OPTIONS = (
+  Object.keys(SAMPLE_SCENARIOS) as SampleScenarioId[]
+).map((id) => ({ id, label: SAMPLE_SCENARIOS[id].label }));
+
+/**
+ * Service scenarios depend on the sale type, not on the buyer's registration.
+ * Returns null unless every item uses the same service sale type.
+ */
+export function getServiceScenarioId(
+  items: unknown
+): "SN018" | "SN019" | null {
+  if (!Array.isArray(items) || items.length === 0) return null;
+
+  const saleTypes = new Set(
+    items.map((item: unknown) => {
+      const saleType =
+        item && typeof item === "object"
+          ? (item as { saleType?: unknown }).saleType
+          : null;
+      return typeof saleType === "string"
+        ? saleType.replace(/\s+/g, " ").trim().toLowerCase()
+        : "";
+    })
+  );
+  if (saleTypes.size !== 1) return null;
+  if (saleTypes.has("services (fed in st mode)")) return "SN018";
+  if (saleTypes.has("services")) return "SN019";
+  return null;
+}
+
 export type CreateSampleInvoiceOptions = {
   /** Date used for invoiceDate; defaults to now in Asia/Karachi. */
   date?: Date | string;
   /** Production payloads omit scenarioId. Defaults to sandbox. */
   environment?: FbrEnvironment;
+  /** Scenario whose item values are used. Defaults to SN002. */
+  scenarioId?: SampleScenarioId;
 };
 
 /**
@@ -50,6 +124,7 @@ export function createSampleInvoice(
   options: CreateSampleInvoiceOptions = {}
 ): FbrInvoice {
   const environment = options.environment ?? "sandbox";
+  const scenarioId = options.scenarioId ?? "SN002";
   const invoiceDate =
     typeof options.date === "string"
       ? options.date
@@ -87,12 +162,13 @@ export function createSampleInvoice(
         discount: 0,
         saleType: "Goods at standard rate (default)",
         sroItemSerialNo: "",
+        ...SAMPLE_SCENARIOS[scenarioId].item,
       },
     ],
   };
 
   if (environment === "sandbox") {
-    invoice.scenarioId = "SN002";
+    invoice.scenarioId = scenarioId;
   }
 
   return invoice;
