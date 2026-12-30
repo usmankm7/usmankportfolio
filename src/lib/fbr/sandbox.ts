@@ -103,9 +103,19 @@ export function getServiceScenarioId(
     })
   );
   if (saleTypes.size !== 1) return null;
-  if (saleTypes.has("services (fed in st mode)")) return "SN018";
-  if (saleTypes.has("services")) return "SN019";
-  return null;
+  const [saleType] = saleTypes;
+  return SERVICE_SCENARIOS.get(saleType) ?? null;
+}
+
+const SERVICE_SCENARIOS = new Map<string, "SN018" | "SN019">([
+  ["services (fed in st mode)", "SN018"],
+  ["services", "SN019"],
+]);
+
+export function isServiceSaleType(saleType: string): boolean {
+  return SERVICE_SCENARIOS.has(
+    saleType.replace(/\s+/g, " ").trim().toLowerCase()
+  );
 }
 
 export type CreateSampleInvoiceOptions = {

@@ -5,6 +5,7 @@ import {
   BLANK_SELLER,
   getCompanyEnv,
   type FbrCompany,
+  type FbrSeller,
 } from "@/lib/fbr/company";
 import {
   getCompanyTokenSource,
@@ -14,6 +15,12 @@ import {
 } from "@/lib/fbr/config";
 import { isFbrTestEnabled } from "@/lib/fbr/enabled";
 import {
+  getProvinces,
+  getSaleTypeRates,
+  getSroItems,
+  getSroSchedules,
+  getTransactionTypes,
+  getUoms,
   lookupRegistrationType,
   validateInvoiceReferences,
 } from "@/lib/fbr/reference";
@@ -24,7 +31,12 @@ import {
   getClientIp,
   isAllowedOrigin,
 } from "@/lib/fbr/security";
-import { createSampleInvoice, getServiceScenarioId } from "@/lib/fbr/sandbox";
+import {
+  createSampleInvoice,
+  formatKarachiDate,
+  getServiceScenarioId,
+  isServiceSaleType,
+} from "@/lib/fbr/sandbox";
 import { FbrRelayError, fbrFetch } from "@/lib/fbr/transport";
 import type {
   FbrEnvironment,
@@ -32,6 +44,8 @@ import type {
   FbrMode,
   FbrProxyResponse,
   FbrProxySuccess,
+  InvoiceOptions,
+  InvoiceSchedule,
   ReferenceValidationResult,
   RegistrationLookupResponse,
 } from "@/lib/fbr/types";
@@ -358,6 +372,154 @@ async function prepareInvoice(
   return { invoice: outgoing, notes };
 }
 
+const LOOKUP_ACTIONS = new Set([
+  "registration-type",
+  "invoice-options",
+  "schedules",
+]);
+
+type LookupContext = {
+  request: NextRequest;
+  requestId: string;
+  logTag: string;
+  config: ResolvedFbrConfig;
+};
+
+async function registrationTypeResponse({
+  request,
+  requestId,
+  logTag,
+  config,
+}: LookupContext): Promise<Response> {
+  const ntn = request.nextUrl.searchParams.get("ntn")?.trim() ?? "";
+  if (!REGISTRATION_NUMBER_PATTERN.test(ntn)) {
+    const body: RegistrationLookupResponse = {
+      ok: false,
+      requestId,
+      error: "Provide a valid 7/9-digit NTN or 13-digit CNIC.",
+    };
+    return jsonResponse(body, { status: 400 });
+  }
+
+  try {
+    const lookup = await lookupRegistrationType(ntn, config.token);
+    console.log(
+      `[${logTag}][${requestId}] Get_Reg_Type lookup\n${JSON.stringify({ ntn, ...lookup }, null, 2)}`
+    );
+
+    const body: RegistrationLookupResponse = {
+      ok: true,
+      requestId,
+      registrationNo: lookup.registrationNo,
+      registrationType: lookup.registrationType,
+      rawType: lookup.rawType,
+    };
+    return jsonResponse(body);
+  } catch (error) {
+    console.error(
+      `[${logTag}][${requestId}] Get_Reg_Type lookup failed`,
+      error
+    );
+    const body: RegistrationLookupResponse = {
+      ok: false,
+      requestId,
+      error: errorMessage(error),
+    };
+    return jsonResponse(body, { status: 502 });
+  }
+}
+
+function getLookupDate(request: NextRequest): string | null {
+  const date = request.nextUrl.searchParams.get("date")?.trim();
+  if (!date) return formatKarachiDate();
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date))
+    ? date
+    : null;
+}
+
+function badLookup(requestId: string, error: string): Response {
+  return proxyError({ status: 400, requestId, error, code: "BAD_REQUEST" });
+}
+
+function failedLookup(
+  { requestId, logTag }: LookupContext,
+  error: unknown
+): Response {
+  console.error(`[${logTag}][${requestId}] FBR list lookup failed`, error);
+  return proxyError({
+    status: 502,
+    requestId,
+    error: `FBR's lists could not be loaded: ${errorMessage(error)}`,
+    code: "FBR_LISTS_UNAVAILABLE",
+  });
+}
+
+/** Seller details plus the values FBR accepts for a services invoice. */
+async function invoiceOptionsResponse(
+  context: LookupContext & { seller: FbrSeller | null }
+): Promise<Response> {
+  const { config, requestId, seller } = context;
+  const date = getLookupDate(context.request);
+  if (!date) return badLookup(requestId, "date must be YYYY-MM-DD.");
+
+  try {
+    const [provinces, units, transactionTypes] = await Promise.all([
+      getProvinces(config.token),
+      getUoms(config.token),
+      getTransactionTypes(config.token),
+    ]);
+    const saleTypes = await Promise.all(
+      transactionTypes
+        .filter((type) => isServiceSaleType(type.description))
+        // The plain "Services" type is the usual choice, so it comes first.
+        .sort((x, y) => x.description.length - y.description.length)
+        .map(async (type) => ({
+          ...type,
+          rates: await getSaleTypeRates(date, type.id, config.token),
+        }))
+    );
+
+    const body: InvoiceOptions = {
+      environment: config.environment,
+      seller,
+      provinces: provinces.map((province) => province.description).sort(),
+      units: Array.from(new Set(units.map((unit) => unit.description))).sort(),
+      saleTypes,
+    };
+    return jsonResponse(body);
+  } catch (error) {
+    return failedLookup(context, error);
+  }
+}
+
+/** SRO schedules, with their entries, that FBR accepts for one rate. */
+async function schedulesResponse(context: LookupContext): Promise<Response> {
+  const { config, request, requestId } = context;
+  const rateId = Number(request.nextUrl.searchParams.get("rateId"));
+  if (!Number.isInteger(rateId) || rateId <= 0) {
+    return badLookup(requestId, "rateId must be a positive whole number.");
+  }
+  const date = getLookupDate(request);
+  if (!date) return badLookup(requestId, "date must be YYYY-MM-DD.");
+
+  try {
+    const schedules = await getSroSchedules(rateId, date, config.token);
+    const body: { schedules: InvoiceSchedule[] } = {
+      schedules: await Promise.all(
+        schedules.map(async (schedule) => ({
+          ...schedule,
+          entries: (await getSroItems(date, schedule.sroId, config.token)).map(
+            (entry) => entry.description
+          ),
+        }))
+      ),
+    };
+    return jsonResponse(body);
+  } catch (error) {
+    return failedLookup(context, error);
+  }
+}
+
 async function handleGet(request: NextRequest, company: FbrCompany) {
   const logTag = company.basePath.slice(1);
   if (!isFbrTestEnabled()) {
@@ -366,7 +528,7 @@ async function handleGet(request: NextRequest, company: FbrCompany) {
 
   const action = request.nextUrl.searchParams.get("action");
 
-  if (action === "registration-type") {
+  if (action !== null && LOOKUP_ACTIONS.has(action)) {
     const requestId = crypto.randomUUID();
     const guardResponse = guardRequest(request, requestId, company);
     if (guardResponse) {
@@ -374,7 +536,6 @@ async function handleGet(request: NextRequest, company: FbrCompany) {
     }
 
     const configResult = resolveCompanyConfig(company);
-    const publicConfig = getPublicCompanyConfig(company);
     if (!configResult.ok) {
       console.error(
         `[${logTag}][${requestId}] FBR configuration error: ${configResult.error}`
@@ -382,49 +543,20 @@ async function handleGet(request: NextRequest, company: FbrCompany) {
       return proxyError({
         status: 503,
         requestId,
-        environment: publicConfig.environment,
+        environment: getPublicCompanyConfig(company).environment,
         error: configResult.error,
         code: configResult.code,
       });
     }
 
-    const ntn = request.nextUrl.searchParams.get("ntn")?.trim() ?? "";
-    if (!REGISTRATION_NUMBER_PATTERN.test(ntn)) {
-      const body: RegistrationLookupResponse = {
-        ok: false,
-        requestId,
-        error: "Provide a valid 7/9-digit NTN or 13-digit CNIC.",
-      };
-      return jsonResponse(body, { status: 400 });
+    const { config, seller } = configResult;
+    if (action === "invoice-options") {
+      return invoiceOptionsResponse({ request, requestId, logTag, config, seller });
     }
-
-    try {
-      const lookup = await lookupRegistrationType(
-        ntn,
-        configResult.config.token
-      );
-      console.log(`[${logTag}][${requestId}] Get_Reg_Type lookup\n${JSON.stringify({ ntn, ...lookup }, null, 2)}`);
-
-      const body: RegistrationLookupResponse = {
-        ok: true,
-        requestId,
-        registrationNo: lookup.registrationNo,
-        registrationType: lookup.registrationType,
-        rawType: lookup.rawType,
-      };
-      return jsonResponse(body);
-    } catch (error) {
-      console.error(
-        `[${logTag}][${requestId}] Get_Reg_Type lookup failed`,
-        error
-      );
-      const body: RegistrationLookupResponse = {
-        ok: false,
-        requestId,
-        error: errorMessage(error),
-      };
-      return jsonResponse(body, { status: 502 });
+    if (action === "schedules") {
+      return schedulesResponse({ request, requestId, logTag, config });
     }
+    return registrationTypeResponse({ request, requestId, logTag, config });
   }
 
   const publicConfig = getPublicCompanyConfig(company);
@@ -644,6 +776,7 @@ async function handlePost(request: NextRequest, company: FbrCompany) {
         response: null,
         error,
         code: upstreamResult.code,
+        possiblySent: upstreamResult.possiblySent,
         referenceValidation,
         notes,
       } satisfies FbrProxyResponse,

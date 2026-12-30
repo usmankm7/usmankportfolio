@@ -64,6 +64,9 @@ export const FBR_SALES_ERROR_CODES: Record<string, string> = {
   "0057": "Reference invoice does not exist.",
   "0058":
     "Self-invoicing is not allowed (buyer and seller registration numbers are the same).",
+  // 0060 and 0061 are missing from the document; FBR's sandbox returns them.
+  "0060": "Unit of measure does not match the selected services rate.",
+  "0061": "Unit of measure does not match the selected services rate.",
   "0064": "Reference invoice already exists.",
   "0067":
     "Debit note sales tax cannot exceed the original invoice's sales tax.",

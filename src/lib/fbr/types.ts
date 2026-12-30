@@ -111,6 +111,8 @@ export type FbrProxyError = {
   rawResponse?: string;
   error: string;
   code?: string;
+  /** False when the request certainly never reached FBR. */
+  possiblySent?: boolean;
   evaluation?: FbrEvaluation;
   referenceValidation?: ReferenceValidationResult;
   notes?: string[];
@@ -131,4 +133,34 @@ export type RegistrationLookupResponse = {
   registrationType?: FbrRegistrationType | "Unknown";
   rawType?: string;
   error?: string;
+};
+
+export type InvoiceRate = {
+  rateId: number;
+  description: string;
+  value: number | null;
+};
+
+export type InvoiceSaleType = {
+  id: number;
+  description: string;
+  rates: InvoiceRate[];
+};
+
+/** Lists and seller details the guided invoice page needs. */
+export type InvoiceOptions = {
+  environment: FbrEnvironment;
+  seller: Pick<
+    FbrInvoice,
+    "sellerNTNCNIC" | "sellerBusinessName" | "sellerProvince" | "sellerAddress"
+  > | null;
+  provinces: string[];
+  units: string[];
+  saleTypes: InvoiceSaleType[];
+};
+
+export type InvoiceSchedule = {
+  sroId: number;
+  description: string;
+  entries: string[];
 };

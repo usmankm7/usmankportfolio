@@ -1,0 +1,110 @@
+/*
+ * Look of the guided invoice page. The tokens sit on <body>, not the page
+ * wrapper, so dialogs and menus rendered outside the wrapper get them too.
+ */
+body:has(.invoice-app) {
+  --background: #ecf1ee;
+  --foreground: #10211c;
+  --primary: #0b5d46;
+  --primary-foreground: #ffffff;
+  --accent: #0b6b50;
+  --accent-foreground: #ffffff;
+  --surface: #ffffff;
+  --surface-elevated: #f3f7f5;
+  --muted: #dfe8e3;
+  --muted-foreground: #50615a;
+  --border: #ccd8d2;
+  --control: #869a91;
+  --ring: #0b6b50;
+  --ok: #0b6b50;
+  --ok-soft: #e0f1ea;
+  --warn: #855207;
+  --warn-soft: #fdf1d8;
+  --bad: #b3261e;
+  --bad-soft: #fdebe8;
+}
+
+.dark body:has(.invoice-app) {
+  color-scheme: dark;
+  --background: #0b1311;
+  --foreground: #e6eeea;
+  --primary: #3fc296;
+  --primary-foreground: #06231a;
+  --accent: #3fc296;
+  --accent-foreground: #06231a;
+  --surface: #131e1a;
+  --surface-elevated: #192722;
+  --muted: #22332d;
+  --muted-foreground: #9eb1a9;
+  --border: #2a3e37;
+  --control: #5a756a;
+  --ring: #3fc296;
+  --ok: #58d3a9;
+  --ok-soft: #11302a;
+  --warn: #f0bd66;
+  --warn-soft: #33270f;
+  --bad: #ff9a90;
+  --bad-soft: #3a1a17;
+}
+
+/* The invoice page is its own tool, so the portfolio's own furniture goes. */
+body:has(.invoice-app) > :is(header, footer, button) {
+  display: none;
+}
+
+/* The invoice itself is paper: it stays white in dark mode and in print. */
+.invoice-paper {
+  color-scheme: light;
+  --ink: #10211c;
+  --ink-soft: #55665f;
+  --rule: #cfdad4;
+  --engrave: #0b6b50;
+  --stamp: #4b3a9e;
+  color: var(--ink);
+  background: #ffffff;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.invoice-display {
+  font-family: var(--font-archivo), var(--font-geist-sans), sans-serif;
+  font-stretch: 118%;
+}
+
+@keyframes stamp-press {
+  0% {
+    opacity: 0;
+    transform: rotate(-16deg) scale(2.1);
+  }
+  55% {
+    opacity: 1;
+    transform: rotate(-7deg) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(-8deg) scale(1);
+  }
+}
+
+.stamp-press {
+  transform: rotate(-8deg);
+  animation: stamp-press 0.45s 0.25s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  html,
+  body:has(.invoice-app) {
+    background: #ffffff;
+  }
+
+  .invoice-paper {
+    box-shadow: none !important;
+    border: 0 !important;
+    max-width: none !important;
+  }
+}

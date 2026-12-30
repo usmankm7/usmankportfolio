@@ -86,10 +86,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-function asArray(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
 function asString(value: unknown): string {
   if (typeof value === "string") return value.trim();
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
@@ -190,8 +186,12 @@ async function fetchReferenceJson<T>(
   return parsed as T;
 }
 
+/** FBR answers `[]` when nothing matches. Anything else is a failed lookup. */
 function toRecords(value: unknown): Record<string, unknown>[] {
-  return asArray(value)
+  if (!Array.isArray(value)) {
+    throw new Error("Reference API returned an error instead of a list.");
+  }
+  return value
     .map((entry) => asRecord(entry))
     .filter((entry): entry is Record<string, unknown> => entry !== null);
 }
