@@ -1,3 +1,10 @@
+import {
+  FIRST_COMPANY,
+  getCompanyEnv,
+  resolveCompanySeller,
+  type FbrCompany,
+  type FbrSeller,
+} from "./company";
 import { FBR_ENDPOINTS } from "./endpoints";
 import { resolveRelayConfig } from "./transport";
 import type { FbrEnvironment, FbrMode } from "./types";
@@ -131,9 +138,11 @@ export type PublicFbrConfig = {
   configurationError: string | null;
 };
 
-/** Safe configuration details for the UI and GET /fbr-test/api. */
-export function getPublicFbrConfig(env: EnvRecord = process.env): PublicFbrConfig {
-  const resolved = resolveFbrConfig(env);
+/** Safe configuration details for the UI and the GET handler. */
+export function getPublicFbrConfig(
+  env: EnvRecord = process.env,
+  resolved: FbrConfigResult = resolveFbrConfig(env)
+): PublicFbrConfig {
   const environment = getFbrEnvironment(env);
 
   if (!resolved.ok) {
@@ -157,4 +166,95 @@ export function getPublicFbrConfig(env: EnvRecord = process.env): PublicFbrConfi
     connection: resolved.config.connection,
     configurationError: null,
   };
+}
+
+export type CompanyConfigResult =
+  | {
+      ok: true;
+      config: ResolvedFbrConfig;
+      /** Set when the company's seller details come from server settings. */
+      seller: FbrSeller | null;
+    }
+  | { ok: false; code: "FBR_CONFIG_ERROR"; error: string };
+
+/** Setting names as they appear in Vercel, e.g. FBR2_SANDBOX_TOKEN. */
+function nameCompanySettings(company: FbrCompany, text: string): string {
+  return text.replace(
+    /\bFBR_(?=SANDBOX_TOKEN|PRODUCTION_TOKEN|PRODUCTION_ENABLED)/g,
+    `${company.variablePrefix}_`
+  );
+}
+
+export function getCompanyTokenSource(
+  company: FbrCompany,
+  source: FbrTokenSource
+): string {
+  return nameCompanySettings(company, source);
+}
+
+/**
+ * Resolve one company's configuration. Companies other than the first also need
+ * their own sandbox token, seller details and an access key, so a half-finished
+ * setup cannot send anything or leave the page open to the public.
+ */
+export function resolveCompanyConfig(
+  company: FbrCompany = FIRST_COMPANY,
+  env: EnvRecord = process.env
+): CompanyConfigResult {
+  const companyEnv = getCompanyEnv(company, env);
+  const fail = (error: string): CompanyConfigResult => ({
+    ok: false,
+    code: "FBR_CONFIG_ERROR",
+    error: nameCompanySettings(company, error),
+  });
+
+  let seller: FbrSeller | null = null;
+  if (company !== FIRST_COMPANY) {
+    if (!isAccessKeyRequired(companyEnv)) {
+      return fail(
+        `Set FBR_TEST_ACCESS_KEY or ${company.variablePrefix}_TEST_ACCESS_KEY before using this page.`
+      );
+    }
+    if (
+      getFbrEnvironment(companyEnv) === "sandbox" &&
+      !companyEnv.FBR_SANDBOX_TOKEN?.trim()
+    ) {
+      return fail("FBR_SANDBOX_TOKEN is required for sandbox mode.");
+    }
+    const productionToken = companyEnv.FBR_PRODUCTION_TOKEN?.trim();
+    if (
+      getFbrEnvironment(companyEnv) === "production" &&
+      productionToken &&
+      productionToken === companyEnv.FBR_SANDBOX_TOKEN?.trim()
+    ) {
+      return fail(
+        "FBR_PRODUCTION_TOKEN matches FBR_SANDBOX_TOKEN. Provide a separate production token."
+      );
+    }
+  }
+
+  const resolved = resolveFbrConfig(companyEnv);
+  if (!resolved.ok) {
+    return fail(resolved.error);
+  }
+
+  if (company.sellerFromSettings) {
+    const sellerResult = resolveCompanySeller(company, env);
+    if (!sellerResult.ok) {
+      return fail(sellerResult.error);
+    }
+    seller = sellerResult.seller;
+  }
+
+  return { ok: true, config: resolved.config, seller };
+}
+
+export function getPublicCompanyConfig(
+  company: FbrCompany = FIRST_COMPANY,
+  env: EnvRecord = process.env
+): PublicFbrConfig {
+  return getPublicFbrConfig(
+    getCompanyEnv(company, env),
+    resolveCompanyConfig(company, env)
+  );
 }

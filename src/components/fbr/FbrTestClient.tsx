@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
+import type { FbrSeller } from "@/lib/fbr/company";
 import { FBR_ENDPOINTS } from "@/lib/fbr/endpoints";
 import { evaluateFbrResponse } from "@/lib/fbr/response";
 import {
@@ -154,11 +155,19 @@ export default function FbrTestClient({
   initialInvoiceJson,
   environment,
   accessKeyRequired,
+  basePath,
+  variablePrefix,
+  sampleSeller,
 }: {
   initialInvoiceJson: string;
   environment: FbrEnvironment;
   accessKeyRequired: boolean;
+  basePath: string;
+  variablePrefix: string;
+  /** Blank when the server fills in this company's seller details. */
+  sampleSeller?: FbrSeller;
 }) {
+  const logTag = `[${basePath.slice(1)}]`;
   const [invoiceJson, setInvoiceJson] = useState(initialInvoiceJson);
   const [result, setResult] = useState<FbrProxyResponse | null>(null);
   const [runningMode, setRunningMode] = useState<FbrMode | null>(null);
@@ -233,8 +242,8 @@ export default function FbrTestClient({
     setResult(null);
     setCopied(false);
 
-    const endpoint = `/fbr-test/api?mode=${mode}`;
-    console.log(`[fbr-test] POST ${endpoint}`, parsed.value);
+    const endpoint = `${basePath}/api?mode=${mode}`;
+    console.log(`${logTag} POST ${endpoint}`, parsed.value);
 
     try {
       const response = await fetch(endpoint, {
@@ -254,7 +263,7 @@ export default function FbrTestClient({
         body = JSON.parse(text) as FbrProxyResponse;
       } catch {
         console.error(
-          "[fbr-test] Proxy returned a non-JSON response",
+          `${logTag} Proxy returned a non-JSON response`,
           text.slice(0, 500)
         );
         setClientError(
@@ -264,12 +273,12 @@ export default function FbrTestClient({
       }
 
       console.log(
-        `[fbr-test] Proxy response (HTTP ${response.status})`,
+        `${logTag} Proxy response (HTTP ${response.status})`,
         body
       );
       setResult(body);
     } catch (error) {
-      console.error("[fbr-test] Request failed", error);
+      console.error(`${logTag} Request failed`, error);
       setClientError(
         error instanceof Error
           ? error.message
@@ -325,7 +334,7 @@ export default function FbrTestClient({
       return;
     }
 
-    const lookupEndpoint = `/fbr-test/api?action=registration-type&ntn=${encodeURIComponent(
+    const lookupEndpoint = `${basePath}/api?action=registration-type&ntn=${encodeURIComponent(
       buyerNtn
     )}`;
 
@@ -338,7 +347,7 @@ export default function FbrTestClient({
       });
       const body = (await response.json()) as RegistrationLookupResponse;
       console.log(
-        `[fbr-test] Buyer registration lookup (HTTP ${response.status})`,
+        `${logTag} Buyer registration lookup (HTTP ${response.status})`,
         body
       );
 
@@ -378,7 +387,7 @@ export default function FbrTestClient({
         error: null,
       });
     } catch (error) {
-      console.error("[fbr-test] Buyer lookup failed", error);
+      console.error(`${logTag} Buyer lookup failed`, error);
       setLookupState({
         loading: false,
         message: null,
@@ -404,7 +413,10 @@ export default function FbrTestClient({
 
   function loadSample(scenarioId: SampleScenarioId) {
     replaceInvoice(
-      JSON.stringify(createSampleInvoice({ environment, scenarioId }), null, 2)
+      JSON.stringify(createSampleInvoice({ environment, scenarioId, seller: sampleSeller }),
+        null,
+        2
+      )
     );
   }
 
@@ -440,6 +452,9 @@ export default function FbrTestClient({
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
               JSON posted to the selected FBR {environment} endpoint.
+              {sampleSeller
+                ? " Leave the seller fields blank: the server fills them in."
+                : ""}
               {isSandbox
                 ? ""
                 : " scenarioId is removed before production submission."}
@@ -838,8 +853,12 @@ export default function FbrTestClient({
                 Production note
               </p>
               Production requests use a separate{" "}
-              <code className="font-mono">FBR_PRODUCTION_TOKEN</code> and
-              require <code className="font-mono">FBR_PRODUCTION_ENABLED=true</code>.
+              <code className="font-mono">
+                {variablePrefix}_PRODUCTION_TOKEN
+              </code> and
+              require <code className="font-mono">
+                {variablePrefix}_PRODUCTION_ENABLED=true
+              </code>.
               Invoices submitted here are real production submissions.
             </div>
           )}
@@ -853,7 +872,7 @@ export default function FbrTestClient({
           <div className="mt-4 rounded-lg border border-border bg-surface-elevated p-3 text-xs text-muted-foreground">
             <p className="mb-1 font-medium text-foreground">Debugging</p>
             Browser logs are prefixed with{" "}
-            <code className="font-mono">[fbr-test]</code>. The same request ID
+            <code className="font-mono">{logTag}</code>. The same request ID
             appears in the Vercel function logs, so you can match the browser
             request to the server-side FBR response.
           </div>

@@ -1,3 +1,4 @@
+import type { FbrSeller } from "./company";
 import { FBR_ENDPOINTS } from "./endpoints";
 import type {
   FbrEnvironment,
@@ -114,6 +115,8 @@ export type CreateSampleInvoiceOptions = {
   environment?: FbrEnvironment;
   /** Scenario whose item values are used. Defaults to SN002. */
   scenarioId?: SampleScenarioId;
+  /** Replaces the first company's seller details. */
+  seller?: FbrSeller;
 };
 
 /**
@@ -165,6 +168,7 @@ export function createSampleInvoice(
         ...SAMPLE_SCENARIOS[scenarioId].item,
       },
     ],
+    ...options.seller,
   };
 
   if (environment === "sandbox") {
